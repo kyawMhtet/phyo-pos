@@ -1,7 +1,15 @@
 import "server-only";
-import { asc } from "drizzle-orm";
+import { asc, eq, gte, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { categories, productPacks, products } from "@/lib/db/schema";
+import {
+  categories,
+  orderItems,
+  orderReturnItems,
+  orderReturns,
+  orders,
+  productPacks,
+  products,
+} from "@/lib/db/schema";
 import { parseOptions, type Pack, type ProductLine, type Size } from "@/lib/catalog";
 
 export async function getProductLines(): Promise<ProductLine[]> {
@@ -50,4 +58,28 @@ export async function getProductLines(): Promise<ProductLine[]> {
     lowStockAt: line.lowStockAt,
     sizes: sizesByLine.get(line.id) ?? [],
   }));
+}
+
+// What a customer still owes on an order, in SQL. Matches lib/orders.ts#orderBalance.
+export const orderOwing = sql<number>`${orders.total} - ${orders.returnedAmount} - ${orders.paidAmount}`;
+
+// Returned lines since `start`, dated by the return, not the order: a return comes
+// off the day it happened and never changes an earlier day.
+export async function getReturnedLines(start?: Date) {
+  return getDb()
+    .select({
+      returnId: orderReturns.id,
+      createdAt: orderReturns.createdAt,
+      refund: orderReturns.refund,
+      refundMethod: orderReturns.refundMethod,
+      productName: orderItems.productName,
+      packLabel: orderItems.packLabel,
+      quantity: orderReturnItems.quantity,
+      amount: orderReturnItems.amount,
+      restockedCost: orderReturnItems.restockedCost,
+    })
+    .from(orderReturnItems)
+    .innerJoin(orderReturns, eq(orderReturnItems.returnId, orderReturns.id))
+    .innerJoin(orderItems, eq(orderReturnItems.orderItemId, orderItems.id))
+    .where(start ? gte(orderReturns.createdAt, start) : undefined);
 }

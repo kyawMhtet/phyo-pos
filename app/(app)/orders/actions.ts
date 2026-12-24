@@ -4,12 +4,22 @@ import { z } from "zod";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/lib/db/client";
-import { categories, customers, orderItems, orders, productPacks, products } from "@/lib/db/schema";
+import {
+  categories,
+  customers,
+  orderItems,
+  orderReturnItems,
+  orderReturns,
+  orders,
+  productPacks,
+  products,
+} from "@/lib/db/schema";
 import { getDictionary } from "@/lib/i18n";
 import { parseOptions, sizeLabel, stockAsPacks } from "@/lib/catalog";
 import { hasErrors, type FieldErrors, type FormResult } from "@/lib/form";
 import { formatMoney } from "@/lib/money";
-import { PAYMENT_METHODS } from "@/lib/orders";
+import { canCancelOrder, orderBalance, PAYMENT_METHODS } from "@/lib/orders";
+import { returnLineValue, settleReturn, splitAmount } from "@/lib/returns";
 import { applyStockChange } from "@/lib/stock";
 
 export type OrderResult = FormResult & { orderId?: number };
@@ -29,6 +39,7 @@ const orderSchema = z.object({
   customerName: z.string().trim(),
   customerPhone: z.string().trim(),
   address: z.string().trim(),
+  courier: z.string().trim().max(100),
   note: z.string().trim(),
   handledBy: z.string().trim(),
   deliveryFee: z.number().int().min(0),
@@ -164,6 +175,7 @@ export async function createOrder(input: OrderInput): Promise<OrderResult> {
           customerName: data.customerName || dict.checkout.walkIn,
           customerPhone,
           address,
+          courier: (isDelivery && data.courier) || undefined,
           note: data.note || undefined,
           status: isDelivery ? "pending" : "delivered",
           fulfillment: data.fulfillment,
@@ -241,7 +253,7 @@ export async function recordPayment(
   const order = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
   if (!order || order.status === "cancelled") return { error: dict.orders.errorOrderCancelled };
 
-  const balance = order.total - order.paidAmount;
+  const balance = orderBalance(order);
   if (parsed.data.amount > balance) {
     return {
       fieldErrors: {
@@ -264,12 +276,20 @@ export async function recordPayment(
 }
 
 // Cancelling is final and puts the goods back on the shelf, logged like any other
-// stock change. To change an order, cancel it and ring it up again.
-export async function cancelOrder(orderId: number) {
+// stock change. It's for mistakes (see canCancelOrder); goods coming back after
+// delivery go through createReturn instead.
+export async function cancelOrder(orderId: number): Promise<FormResult> {
   const { dict } = await getDictionary();
   const db = getDb();
 
-  await db.transaction(async (tx) => {
+  const refused = await db.transaction(async (tx) => {
+    const current = await tx.query.orders.findFirst({ where: eq(orders.id, orderId) });
+    if (!current) return dict.common.errorGeneric;
+    const returned = await tx.query.orderReturns.findFirst({
+      where: eq(orderReturns.orderId, orderId),
+    });
+    if (!canCancelOrder(current, Boolean(returned))) return dict.orders.errorCantCancel;
+
     const [order] = await tx
       .update(orders)
       .set({ status: "cancelled" })
@@ -287,7 +307,134 @@ export async function cancelOrder(orderId: number) {
       );
     }
   });
+  if (refused) return { error: refused };
 
   revalidatePath(`/orders/${orderId}`);
   refreshSalesPages();
+  return {};
+}
+
+const returnSchema = z.object({
+  lines: z
+    .array(
+      z.object({
+        orderItemId: z.number().int().positive(),
+        quantity: z.number().int().positive(),
+        restockedUnits: z.number().int().min(0),
+      })
+    )
+    .min(1),
+  amount: z.number().int().min(0),
+  refundMethod: z.enum(PAYMENT_METHODS),
+  note: z.string().trim(),
+});
+
+export type ReturnInput = z.infer<typeof returnSchema>;
+
+class ReturnRefused extends Error {}
+
+// Goods brought back after delivery. The order and its items stay exactly as sold;
+// the return is its own dated record. Its worth clears what the customer still owes
+// first, and the rest is handed back. Prices, costs and what's left to return all
+// come from the DB, never from the client.
+export async function createReturn(orderId: number, input: ReturnInput): Promise<FormResult> {
+  const { dict } = await getDictionary();
+  const parsed = returnSchema.safeParse(input);
+  if (!parsed.success) return { error: dict.returns.errorNothing };
+  const data = parsed.data;
+
+  const db = getDb();
+  try {
+    await db.transaction(async (tx) => {
+      const order = await tx.query.orders.findFirst({ where: eq(orders.id, orderId) });
+      if (!order) throw new ReturnRefused(dict.common.errorGeneric);
+      if (order.status !== "delivered") throw new ReturnRefused(dict.returns.errorNotDelivered);
+
+      const sold = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+      const already = await tx
+        .select({
+          orderItemId: orderReturnItems.orderItemId,
+          quantity: sql<number>`sum(${orderReturnItems.quantity})`,
+        })
+        .from(orderReturnItems)
+        .innerJoin(orderReturns, eq(orderReturnItems.returnId, orderReturns.id))
+        .where(eq(orderReturns.orderId, orderId))
+        .groupBy(orderReturnItems.orderItemId);
+      const alreadyById = new Map(already.map((row) => [row.orderItemId, Number(row.quantity)]));
+
+      const lines = data.lines.map((line) => {
+        const item = sold.find((row) => row.id === line.orderItemId);
+        if (!item) throw new ReturnRefused(dict.common.errorGeneric);
+        const left = item.quantity - (alreadyById.get(item.id) ?? 0);
+        if (line.quantity > left) throw new ReturnRefused(dict.returns.errorTooMany);
+        if (line.restockedUnits > line.quantity * item.unitsPerPack) {
+          throw new ReturnRefused(dict.returns.errorTooManyUnits);
+        }
+        return { ...line, item };
+      });
+      if (new Set(lines.map((line) => line.orderItemId)).size !== lines.length) {
+        throw new ReturnRefused(dict.common.errorGeneric);
+      }
+
+      const maxAmount = order.total - order.returnedAmount;
+      if (data.amount > maxAmount) {
+        throw new ReturnRefused(`${dict.returns.errorAmountTooMuch} (${formatMoney(maxAmount)})`);
+      }
+
+      const { refund } = settleReturn(data.amount, orderBalance(order));
+      const shares = splitAmount(
+        data.amount,
+        lines.map((line) => returnLineValue(line.item, order, line.quantity))
+      );
+
+      const [created] = await tx
+        .insert(orderReturns)
+        .values({
+          orderId,
+          amount: data.amount,
+          refund,
+          refundMethod: refund > 0 ? data.refundMethod : null,
+          note: data.note || undefined,
+        })
+        .returning({ id: orderReturns.id });
+
+      await tx.insert(orderReturnItems).values(
+        lines.map((line, index) => ({
+          returnId: created.id,
+          orderItemId: line.orderItemId,
+          quantity: line.quantity,
+          restockedUnits: line.restockedUnits,
+          amount: shares[index],
+          restockedCost: Math.round(
+            (line.item.unitCost * line.restockedUnits) / line.item.unitsPerPack
+          ),
+        }))
+      );
+
+      await tx
+        .update(orders)
+        .set({
+          returnedAmount: sql`${orders.returnedAmount} + ${data.amount}`,
+          paidAmount: sql`${orders.paidAmount} - ${refund}`,
+        })
+        .where(eq(orders.id, orderId));
+
+      for (const line of lines) {
+        if (line.restockedUnits === 0) continue;
+        await applyStockChange(
+          tx,
+          line.item.productId,
+          line.restockedUnits,
+          `${dict.stock.reasonReturn} #${orderId}`
+        );
+      }
+    });
+  } catch (error) {
+    if (error instanceof ReturnRefused) return { error: error.message };
+    throw error;
+  }
+
+  revalidatePath(`/orders/${orderId}`);
+  refreshSalesPages();
+  return {};
 }

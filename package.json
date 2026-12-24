@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "db:upgrade": "tsx --env-file=.env.local scripts/apply-migration.ts && tsx --env-file=.env.local scripts/import-catalog.ts",
+    "db:backup": "tsx --env-file=.env.local scripts/backup-db.ts",
+    "db:returns": "tsx --env-file=.env.local scripts/apply-returns-migration.ts",
+    "db:courier": "tsx --env-file=.env.local scripts/apply-courier-migration.ts",
     "db:wipe": "tsx --env-file=.env.local scripts/fresh-db.ts",
     "db:fresh": "npm run db:wipe && tsx --env-file=.env.local scripts/import-catalog.ts"
   },

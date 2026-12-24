@@ -69,6 +69,8 @@ export const orders = sqliteTable("orders", {
   customerName: text("customer_name").notNull(),
   customerPhone: text("customer_phone"),
   address: text("address"),
+  // Who takes the parcel (DHL, Royal Express...), typed at checkout. Delivery only.
+  courier: text("courier"),
   note: text("note"),
   status: text("status", {
     enum: ["pending", "packed", "delivered", "cancelled"],
@@ -83,8 +85,12 @@ export const orders = sqliteTable("orders", {
   })
     .notNull()
     .default("cash"),
-  // Money received so far. Balance is total - paidAmount.
+  // Money kept from the customer so far: received, minus anything given back on a
+  // return. Balance is total - returnedAmount - paidAmount (lib/orders.ts#orderBalance).
   paidAmount: integer("paid_amount").notNull().default(0),
+  // What the goods taken back on returns were worth. `total` stays as sold; the bill
+  // the customer owes is total - returnedAmount.
+  returnedAmount: integer("returned_amount").notNull().default(0),
   handledBy: text("handled_by"),
   itemsSubtotal: integer("items_subtotal").notNull(),
   deliveryFee: integer("delivery_fee").notNull().default(0),
@@ -113,6 +119,47 @@ export const orderItems = sqliteTable("order_items", {
   unitCost: integer("unit_cost").notNull().default(0),
   quantity: integer("quantity").notNull(),
   subtotal: integer("subtotal").notNull(),
+});
+
+// Goods a customer brought back after delivery. The original order and its items are
+// never changed; the return sits on top of it, dated the day it happened.
+export const orderReturns = sqliteTable("order_returns", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  orderId: integer("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  // What the returned goods are worth. Clears what the customer still owes first;
+  // the rest is `refund`.
+  amount: integer("amount").notNull(),
+  // Money handed back to the customer.
+  refund: integer("refund").notNull().default(0),
+  refundMethod: text("refund_method", {
+    enum: ["cash", "kpay", "wave", "ayapay", "transfer", "other"],
+  }),
+  note: text("note"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const orderReturnItems = sqliteTable("order_return_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  returnId: integer("return_id")
+    .notNull()
+    .references(() => orderReturns.id, { onDelete: "cascade" }),
+  orderItemId: integer("order_item_id")
+    .notNull()
+    .references(() => orderItems.id),
+  // Packs brought back, in the order item's pack.
+  quantity: integer("quantity").notNull(),
+  // Stock units put back on the shelf: all of them for unopened packs, fewer for
+  // opened ones, 0 for used bags.
+  restockedUnits: integer("restocked_units").notNull().default(0),
+  // This line's share of the return's amount.
+  amount: integer("amount").notNull(),
+  // What the restocked units cost, from the order item's unitCost. Comes off cost of
+  // goods in reports; used bags that aren't restocked stay a cost.
+  restockedCost: integer("restocked_cost").notNull().default(0),
 });
 
 export const stockAdjustments = sqliteTable("stock_adjustments", {

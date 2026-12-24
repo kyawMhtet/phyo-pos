@@ -162,6 +162,16 @@ export function CheckIcon({ className }: IconProps) {
   );
 }
 
+// An arrow turning back, for returns.
+export function ReturnIcon({ className }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </svg>
+  );
+}
+
 export function TruckIcon({ className }: IconProps) {
   return (
     <svg {...common} className={className}>
@@ -207,6 +217,23 @@ export function HelpIcon({ className }: IconProps) {
       <circle cx="12" cy="12" r="8.5" />
       <path d="M9.6 9.6a2.4 2.4 0 1 1 3.6 2.1c-.8.5-1.2 1-1.2 1.9" />
       <path d="M12 16.6v.1" />
+    </svg>
+  );
+}
+
+export function PhoneIcon({ className }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M6.6 3.5h2.6l1.4 4-2 1.3a11 11 0 0 0 6.6 6.6l1.3-2 4 1.4v2.6a1.6 1.6 0 0 1-1.7 1.6A16.5 16.5 0 0 1 5 5.2a1.6 1.6 0 0 1 1.6-1.7Z" />
+    </svg>
+  );
+}
+
+export function PinIcon({ className }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" />
+      <circle cx="12" cy="10" r="2.3" />
     </svg>
   );
 }

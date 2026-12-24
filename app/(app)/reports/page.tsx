@@ -1,17 +1,20 @@
 import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { expenses, orderItems, orders } from "@/lib/db/schema";
+import { getReturnedLines, orderOwing } from "@/lib/db/queries";
 import { formatMoney } from "@/lib/money";
 import { paymentMethodLabels, type PaymentMethod } from "@/lib/orders";
+import { fill } from "@/lib/text";
 import { addDays, formatShortDate, startOfDay } from "@/lib/time";
 import { getDictionary } from "@/lib/i18n";
-import { ChartIcon } from "@/components/icons";
+import { ChartIcon, ReturnIcon } from "@/components/icons";
 import { PageHelp } from "@/components/page-help";
 import { Card } from "@/components/ui/card";
 import { DailyBars } from "@/components/ui/daily-bars";
 import { Empty, FilterTabs, Page, PageHeader, SectionTitle, Stat } from "@/components/ui/page";
+import { reportTabs, type ReportRange } from "./tabs";
 
-type Range = "today" | "7d" | "30d" | "all";
+type Range = ReportRange;
 
 function rangeStart(range: Range): Date | undefined {
   if (range === "today") return startOfDay();
@@ -37,7 +40,7 @@ export default async function ReportsPage({
     ? and(gte(orders.createdAt, start), ne(orders.status, "cancelled"))
     : ne(orders.status, "cancelled");
 
-  const [items, rangeOrders, rangeExpenses, [outstanding]] = await Promise.all([
+  const [items, rangeOrders, rangeExpenses, [outstanding], returnedLines] = await Promise.all([
     db
       .select({
         productName: orderItems.productName,
@@ -52,6 +55,7 @@ export default async function ReportsPage({
     db
       .select({
         total: orders.total,
+        returnedAmount: orders.returnedAmount,
         paidAmount: orders.paidAmount,
         paymentMethod: orders.paymentMethod,
         createdAt: orders.createdAt,
@@ -63,43 +67,82 @@ export default async function ReportsPage({
       .from(expenses)
       .where(start ? gte(expenses.createdAt, start) : undefined),
     db
-      .select({ amount: sql<number>`coalesce(sum(${orders.total} - ${orders.paidAmount}), 0)` })
+      .select({ amount: sql<number>`coalesce(sum(${orderOwing}), 0)` })
       .from(orders)
       .where(ne(orders.status, "cancelled")),
+    getReturnedLines(start),
   ]);
 
-  const revenue = rangeOrders.reduce((sum, o) => sum + o.total, 0);
-  const cogs = items.reduce((sum, item) => sum + item.unitCost * item.quantity, 0);
+  // Returns are dated by the return, so they come off this range's sales and cost
+  // without changing any earlier day.
+  const returnsValue = returnedLines.reduce((sum, line) => sum + line.amount, 0);
+  const returnsRestockedCost = returnedLines.reduce((sum, line) => sum + line.restockedCost, 0);
+  // Lines repeat their return's refund, so count each return once.
+  const refunds = new Map<number, { refund: number; method: PaymentMethod | null }>();
+  for (const line of returnedLines) {
+    refunds.set(line.returnId, { refund: line.refund, method: line.refundMethod });
+  }
+  const returnsCount = refunds.size;
+  const givenBackByMethod = new Map<PaymentMethod, number>();
+  for (const { refund, method } of refunds.values()) {
+    if (refund > 0 && method) {
+      givenBackByMethod.set(method, (givenBackByMethod.get(method) ?? 0) + refund);
+    }
+  }
+  const givenBack = Array.from(givenBackByMethod.values()).reduce((sum, v) => sum + v, 0);
+
+  const revenue = rangeOrders.reduce((sum, o) => sum + o.total, 0) - returnsValue;
+  const cogs =
+    items.reduce((sum, item) => sum + item.unitCost * item.quantity, 0) - returnsRestockedCost;
   const grossProfit = revenue - cogs;
   const expensesTotal = rangeExpenses.reduce((sum, e) => sum + e.amount, 0);
   const netProfit = grossProfit - expensesTotal;
 
   const breakdown = new Map<
     string,
-    { name: string; pack: string | null; units: number; revenue: number; cost: number }
+    {
+      name: string;
+      pack: string | null;
+      units: number;
+      returned: number;
+      revenue: number;
+      cost: number;
+    }
   >();
-  for (const item of items) {
-    const key = `${item.productName}|${item.packLabel ?? ""}`;
+  const breakdownEntry = (productName: string, packLabel: string | null) => {
+    const key = `${productName}|${packLabel ?? ""}`;
     const entry = breakdown.get(key) ?? {
-      name: item.productName,
-      pack: item.packLabel,
+      name: productName,
+      pack: packLabel,
       units: 0,
+      returned: 0,
       revenue: 0,
       cost: 0,
     };
+    breakdown.set(key, entry);
+    return entry;
+  };
+  for (const item of items) {
+    const entry = breakdownEntry(item.productName, item.packLabel);
     entry.units += item.quantity;
     entry.revenue += item.subtotal;
     entry.cost += item.unitCost * item.quantity;
-    breakdown.set(key, entry);
+  }
+  for (const line of returnedLines) {
+    const entry = breakdownEntry(line.productName, line.packLabel);
+    entry.returned += line.quantity;
+    entry.revenue -= line.amount;
+    entry.cost -= line.restockedCost;
   }
   const breakdownRows = Array.from(breakdown.values()).sort((a, b) => b.revenue - a.revenue);
 
-  // Money received per method, plus what's still owed, so the rows add up to revenue.
-  // Unpaid orders still carry the default "cash" method, so only paidAmount counts.
+  // Money received per method on this range's orders, plus what's still owed on them.
+  // paidAmount is already net of money given back on returns. Unpaid orders still
+  // carry the default "cash" method, so only paidAmount counts.
   const byMethod = new Map<PaymentMethod, { amount: number; count: number }>();
   let notPaidYet = 0;
   for (const order of rangeOrders) {
-    notPaidYet += order.total - order.paidAmount;
+    notPaidYet += order.total - order.returnedAmount - order.paidAmount;
     if (order.paidAmount <= 0) continue;
     const entry = byMethod.get(order.paymentMethod) ?? { amount: 0, count: 0 };
     entry.amount += order.paidAmount;
@@ -117,31 +160,23 @@ export default async function ReportsPage({
     const dayEnd = addDays(dayStart, 1);
     return {
       label: formatShortDate(dayStart),
-      value: rangeOrders
-        .filter((o) => o.createdAt >= dayStart && o.createdAt < dayEnd)
-        .reduce((sum, o) => sum + o.total, 0),
+      value:
+        rangeOrders
+          .filter((o) => o.createdAt >= dayStart && o.createdAt < dayEnd)
+          .reduce((sum, o) => sum + o.total, 0) -
+        returnedLines
+          .filter((line) => line.createdAt >= dayStart && line.createdAt < dayEnd)
+          .reduce((sum, line) => sum + line.amount, 0),
     };
   });
 
-  const ranges: { value: Range; label: string }[] = [
-    { value: "today", label: dict.reports.today },
-    { value: "7d", label: dict.reports.last7 },
-    { value: "30d", label: dict.reports.last30 },
-    { value: "all", label: dict.reports.allTime },
-  ];
   const currency = dict.common.currency;
 
   return (
     <Page>
       <PageHeader title={dict.reports.title} help={<PageHelp topic="reports" dict={dict} />} />
 
-      <FilterTabs
-        tabs={ranges.map((r) => ({
-          href: `/reports?range=${r.value}`,
-          label: r.label,
-          active: range === r.value,
-        }))}
-      />
+      <FilterTabs tabs={reportTabs(dict, range)} />
 
       <div className="rounded-2xl bg-ink p-5 text-ink-foreground">
         <p className="text-sm text-ink-muted">{dict.reports.netProfit}</p>
@@ -189,6 +224,37 @@ export default async function ReportsPage({
         </section>
       )}
 
+      {returnsCount > 0 && (
+        <section className="space-y-3">
+          <SectionTitle>{dict.reports.returns}</SectionTitle>
+          <div className="space-y-1.5 rounded-2xl border border-border bg-surface px-4 py-3 text-sm">
+            <p className="flex items-center gap-2 font-medium">
+              <ReturnIcon className="h-4 w-4 text-info" />
+              {fill(dict.reports.returnsCount, { n: returnsCount })}
+            </p>
+            <div className="flex justify-between text-muted">
+              <span>{dict.reports.returnsValue}</span>
+              <span className="money">-{formatMoney(returnsValue)}</span>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <span>{dict.reports.givenBack}</span>
+              <span className="money">
+                {formatMoney(givenBack)}
+                <span className="ml-1 text-sm font-medium text-muted">{currency}</span>
+              </span>
+            </div>
+            {givenBackByMethod.size > 0 && (
+              <p className="money text-muted">
+                {Array.from(givenBackByMethod, ([method, amount]) =>
+                  `${methodLabels[method]} ${formatMoney(amount)}`
+                ).join(" · ")}
+              </p>
+            )}
+            <p className="text-xs text-muted">{dict.reports.returnsHint}</p>
+          </div>
+        </section>
+      )}
+
       {chartDays > 0 && (
         <Card className="space-y-3">
           <SectionTitle>{dict.reports.dailySales}</SectionTitle>
@@ -212,11 +278,16 @@ export default async function ReportsPage({
                   <p className="money text-sm text-muted">
                     {row.pack ? `${row.pack} · ` : ""}
                     {row.units} {dict.reports.unitsSold}
+                    {row.returned > 0 && ` · ${fill(dict.reports.unitsReturned, { n: row.returned })}`}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="money font-semibold">{formatMoney(row.revenue)}</p>
-                  <p className="money text-sm text-good">+{formatMoney(row.revenue - row.cost)}</p>
+                  {row.revenue - row.cost < 0 ? (
+                    <p className="money text-sm text-bad">{formatMoney(row.revenue - row.cost)}</p>
+                  ) : (
+                    <p className="money text-sm text-good">+{formatMoney(row.revenue - row.cost)}</p>
+                  )}
                 </div>
               </li>
             ))}

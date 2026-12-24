@@ -32,10 +32,13 @@ function rememberedHandledBy() {
 export function CheckoutForm({
   cart,
   customers,
+  couriers,
   dict,
 }: {
   cart: ReturnType<typeof useCart>;
   customers: CustomerOption[];
+  // Delivery services used on past orders, offered as suggestions.
+  couriers: string[];
   dict: Dictionary;
 }) {
   const router = useRouter();
@@ -46,6 +49,7 @@ export function CheckoutForm({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [courier, setCourier] = useState("");
   const [deliveryFee, setDeliveryFee] = useState<number | null>(null);
   const [discount, setDiscount] = useState<number | null>(null);
   const [note, setNote] = useState("");
@@ -94,6 +98,7 @@ export function CheckoutForm({
           customerName: name,
           customerPhone: phone,
           address: isDelivery ? address : "",
+          courier: isDelivery ? courier : "",
           note,
           handledBy,
           deliveryFee: fee,
@@ -182,6 +187,26 @@ export function CheckoutForm({
               value={address}
               onChange={(e) => setAddress(e.target.value)}
             />
+          </div>
+        )}
+        {isDelivery && (
+          <div>
+            <Label htmlFor="courier">
+              {dict.orders.courier} ({dict.common.optional})
+            </Label>
+            <Input
+              id="courier"
+              value={courier}
+              list="courier-options"
+              autoComplete="off"
+              placeholder={dict.checkout.courierPlaceholder}
+              onChange={(e) => setCourier(e.target.value)}
+            />
+            <datalist id="courier-options">
+              {couriers.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
           </div>
         )}
       </div>
