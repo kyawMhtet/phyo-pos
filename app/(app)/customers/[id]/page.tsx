@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db/client";
 import { customers, orders } from "@/lib/db/schema";
 import { formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/time";
-import { paymentState, paymentStateLabels, statusLabels } from "@/lib/orders";
+import { orderBalance, paymentState, paymentStateLabels, statusLabels } from "@/lib/orders";
 import { getDictionary } from "@/lib/i18n";
 import { BagIcon } from "@/components/icons";
 import { Card } from "@/components/ui/card";
@@ -32,8 +32,8 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   if (!customer) notFound();
 
   const live = history.filter((order) => order.status !== "cancelled");
-  const spent = live.reduce((sum, order) => sum + order.total, 0);
-  const owing = live.reduce((sum, order) => sum + order.total - order.paidAmount, 0);
+  const spent = live.reduce((sum, order) => sum + order.total - order.returnedAmount, 0);
+  const owing = live.reduce((sum, order) => sum + orderBalance(order), 0);
   const statuses = statusLabels(dict);
   const payments = paymentStateLabels(dict);
 

@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { and, count, desc, eq, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, like, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { orders } from "@/lib/db/schema";
+import { orderOwing } from "@/lib/db/queries";
 import { formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/time";
 import { paymentState, paymentStateLabels, statusLabels } from "@/lib/orders";
 import { getDictionary } from "@/lib/i18n";
 import { PAGE_SIZE, parsePage } from "@/lib/pagination";
-import { BagIcon, ChevronIcon, TagIcon } from "@/components/icons";
+import { BagIcon, ChevronIcon, ReturnIcon, TagIcon } from "@/components/icons";
+import { Badge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
 import { PaymentBadge, StatusBadge } from "@/components/ui/order-badges";
 import { PageHelp } from "@/components/page-help";
@@ -19,7 +21,7 @@ const filterWhere: Record<string, SQL | undefined> = {
   pending: eq(orders.status, "pending"),
   packed: eq(orders.status, "packed"),
   delivered: eq(orders.status, "delivered"),
-  unpaid: and(ne(orders.status, "cancelled"), lt(orders.paidAmount, orders.total)),
+  unpaid: and(ne(orders.status, "cancelled"), gt(orderOwing, 0)),
   cancelled: eq(orders.status, "cancelled"),
 };
 
@@ -133,7 +135,7 @@ export default async function OrdersPage({
                       <span className="truncate font-semibold">{order.customerName}</span>
                     </p>
                     <p className="truncate text-sm text-muted">
-                      {[order.customerPhone, formatDateTime(order.createdAt)]
+                      {[order.customerPhone, order.courier, formatDateTime(order.createdAt)]
                         .filter(Boolean)
                         .join(" · ")}
                     </p>
@@ -143,6 +145,12 @@ export default async function OrdersPage({
                       {formatMoney(order.total)}
                     </span>
                     <span className="flex gap-1">
+                      {order.returnedAmount > 0 && (
+                        <Badge tone="info" className="px-1.5">
+                          <ReturnIcon className="h-3 w-3" />
+                          <span className="sr-only">{dict.returns.badgeSome}</span>
+                        </Badge>
+                      )}
                       {order.status !== "cancelled" && (
                         <PaymentBadge state={state} label={payments[state]} />
                       )}

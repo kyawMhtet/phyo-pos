@@ -16,6 +16,7 @@ const TOPICS: (keyof Dictionary["help"]["guides"])[] = [
   "expenses",
   "home",
   "reports",
+  "months",
 ];
 
 export default async function HelpPage() {

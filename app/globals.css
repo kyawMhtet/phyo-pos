@@ -103,6 +103,68 @@ html:lang(my) {
     linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 1px) no-repeat;
 }
 
+/* The printed voucher. Its colours are fixed rather than theme tokens: it always goes
+   on white paper, even when the phone is in dark mode. print-color-adjust keeps the
+   tints and the balance box when the print dialog's "background graphics" is off. */
+.voucher {
+  --v-ink: #241811;
+  --v-muted: #76695b;
+  --v-accent: #9b501c;
+  --v-tint: #f5ece0;
+  --v-line: #e6dccc;
+  color: var(--v-ink);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.voucher .eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--v-accent);
+}
+
+/* Myanmar script stacks marks above and below the line, so the tightly packed totals
+   need taller lines. (Everywhere else on the voucher already has room.) */
+html:lang(my) .voucher dl {
+  line-height: 1.7;
+}
+
+/* Spacing out Myanmar script pulls its stacked marks apart. */
+html:lang(my) .voucher .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+/* Two copper lines, like a letterhead. */
+.voucher .double-rule {
+  height: 6px;
+  border-top: 2px solid var(--v-accent);
+  border-bottom: 1px solid var(--v-accent);
+}
+
+/* An ink stamp: PAID in copper, CANCELLED in red. */
+.voucher .stamp {
+  display: inline-block;
+  transform: rotate(-11deg);
+  border: 2.5px solid currentColor;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 6px;
+  padding: 1px 12px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  opacity: 0.82;
+  mix-blend-mode: multiply;
+}
+html:lang(my) .voucher .stamp {
+  letter-spacing: 0;
+}
+
 .scroll-none {
   scrollbar-width: none;
 }
@@ -239,7 +301,7 @@ dialog.sheet::backdrop {
 
 @page {
   size: A5;
-  margin: 10mm;
+  margin: 9mm 10mm;
 }
 
 @media print {

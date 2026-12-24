@@ -9,30 +9,40 @@ import {
   type PaymentMethod,
 } from "@/lib/orders";
 import type { Dictionary } from "@/lib/i18n";
-import { CheckIcon, CoinIcon, PrinterIcon, TruckIcon } from "@/components/icons";
+import { CheckIcon, CoinIcon, PrinterIcon, ReturnIcon, TruckIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Hint, Label, NumberInput } from "@/components/ui/input";
 import { Chips } from "@/components/ui/segmented";
 import { Sheet } from "@/components/ui/sheet";
 import { useSubmit } from "@/components/ui/use-submit";
 import { cancelOrder, recordPayment, setOrderStatus } from "../actions";
+import { ReturnForm, type ReturnableLine, type ReturnBill } from "./return-sheet";
 
 export function OrderActions({
   orderId,
   status,
   balance,
   paymentMethod,
+  canCancel,
+  returnable,
+  returnBill,
   dict,
 }: {
   orderId: number;
   status: OrderStatus;
   balance: number;
   paymentMethod: PaymentMethod;
+  canCancel: boolean;
+  /** Lines with packs left to bring back; empty once everything is returned. */
+  returnable: ReturnableLine[];
+  returnBill: ReturnBill;
   dict: Dictionary;
 }) {
   const { pending, submit } = useSubmit(dict.common.errorGeneric);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
+  const canReturn = status === "delivered" && returnable.length > 0;
 
   const cancelled = status === "cancelled";
   const next =
@@ -65,11 +75,21 @@ export function OrderActions({
             {dict.orders.recordPayment}
           </Button>
         )}
+        {canReturn && (
+          <Button
+            variant="secondary"
+            className="flex-1 sm:flex-none"
+            onClick={() => setReturnOpen(true)}
+          >
+            <ReturnIcon className="h-4 w-4" />
+            {dict.returns.button}
+          </Button>
+        )}
         <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => window.print()}>
           <PrinterIcon className="h-4 w-4" />
           {dict.orders.printReceipt}
         </Button>
-        {!cancelled && (
+        {canCancel && (
           <Button
             variant="ghost"
             className="text-bad hover:text-bad sm:ml-auto"
@@ -95,6 +115,22 @@ export function OrderActions({
           paymentMethod={paymentMethod}
           dict={dict}
           onDone={() => setPaymentOpen(false)}
+        />
+      </Sheet>
+
+      <Sheet
+        open={returnOpen}
+        onClose={() => setReturnOpen(false)}
+        title={dict.returns.title}
+        closeLabel={dict.common.close}
+        dismissable={false}
+      >
+        <ReturnForm
+          orderId={orderId}
+          lines={returnable}
+          bill={returnBill}
+          dict={dict}
+          onDone={() => setReturnOpen(false)}
         />
       </Sheet>
 

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { asc, eq, like, ne, or, sql, and } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { orderOwing } from "@/lib/db/queries";
 import { customers, orders } from "@/lib/db/schema";
 import { formatMoney } from "@/lib/money";
 import { getDictionary } from "@/lib/i18n";
@@ -30,8 +31,8 @@ export default async function CustomersPage({
       phone: customers.phone,
       address: customers.address,
       orderCount: sql<number>`count(${orders.id})`,
-      spent: sql<number>`coalesce(sum(${orders.total}), 0)`,
-      owing: sql<number>`coalesce(sum(${orders.total} - ${orders.paidAmount}), 0)`,
+      spent: sql<number>`coalesce(sum(${orders.total} - ${orders.returnedAmount}), 0)`,
+      owing: sql<number>`coalesce(sum(${orderOwing}), 0)`,
     })
     .from(customers)
     .leftJoin(orders, and(eq(orders.customerId, customers.id), ne(orders.status, "cancelled")))

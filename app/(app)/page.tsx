@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { and, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { expenses, orderItems, orders } from "@/lib/db/schema";
-import { getProductLines } from "@/lib/db/queries";
+import { getProductLines, getReturnedLines, orderOwing } from "@/lib/db/queries";
 import { formatMoney } from "@/lib/money";
 import { addDays, formatDate, formatDateTime, formatShortDate, startOfDay } from "@/lib/time";
 import { stockAsPacks, stockLevel } from "@/lib/catalog";
@@ -27,7 +27,7 @@ export default async function DashboardPage() {
   const weekStart = addDays(today, -6);
   const notCancelled = ne(orders.status, "cancelled");
 
-  const [weekOrders, todaysItems, [expenseSum], queue, [unpaid], recentOrders, lines] =
+  const [weekOrders, todaysItems, [expenseSum], queue, [unpaid], recentOrders, lines, weekReturns] =
     await Promise.all([
       db
         .select({ total: orders.total, createdAt: orders.createdAt })
@@ -47,16 +47,28 @@ export default async function DashboardPage() {
         .from(orders)
         .groupBy(orders.status),
       db
-        .select({ amount: sql<number>`coalesce(sum(${orders.total} - ${orders.paidAmount}), 0)` })
+        .select({ amount: sql<number>`coalesce(sum(${orderOwing}), 0)` })
         .from(orders)
-        .where(and(notCancelled, lt(orders.paidAmount, orders.total))),
+        .where(and(notCancelled, gt(orderOwing, 0))),
       db.select().from(orders).orderBy(desc(orders.createdAt), desc(orders.id)).limit(5),
       getProductLines(),
+      getReturnedLines(weekStart),
     ]);
 
+  // Returns come off the day they happened, not the day of the sale.
+  const returnedBetween = (from: Date, to?: Date) =>
+    weekReturns
+      .filter((line) => line.createdAt >= from && (!to || line.createdAt < to))
+      .reduce((sum, line) => sum + line.amount, 0);
+
   const todaysOrders = weekOrders.filter((order) => order.createdAt >= today);
-  const todaysSales = todaysOrders.reduce((sum, order) => sum + order.total, 0);
-  const todaysCogs = todaysItems.reduce((sum, i) => sum + i.unitCost * i.quantity, 0);
+  const todaysSales =
+    todaysOrders.reduce((sum, order) => sum + order.total, 0) - returnedBetween(today);
+  const todaysCogs =
+    todaysItems.reduce((sum, i) => sum + i.unitCost * i.quantity, 0) -
+    weekReturns
+      .filter((line) => line.createdAt >= today)
+      .reduce((sum, line) => sum + line.restockedCost, 0);
   const profit = todaysSales - todaysCogs - expenseSum.total;
 
   const countOf = (status: string) => queue.find((row) => row.status === status)?.n ?? 0;
@@ -66,9 +78,10 @@ export default async function DashboardPage() {
     const dayEnd = addDays(dayStart, 1);
     return {
       label: formatShortDate(dayStart),
-      value: weekOrders
-        .filter((order) => order.createdAt >= dayStart && order.createdAt < dayEnd)
-        .reduce((sum, order) => sum + order.total, 0),
+      value:
+        weekOrders
+          .filter((order) => order.createdAt >= dayStart && order.createdAt < dayEnd)
+          .reduce((sum, order) => sum + order.total, 0) - returnedBetween(dayStart, dayEnd),
     };
   });
 

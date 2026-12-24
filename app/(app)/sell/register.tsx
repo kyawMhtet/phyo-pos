@@ -21,11 +21,13 @@ const squash = (value: string) => value.toLowerCase().replace(/\s+/g, "");
 export function Register({
   lines,
   customers,
+  couriers,
   dict,
   help,
 }: {
   lines: ProductLine[];
   customers: CustomerOption[];
+  couriers: string[];
   dict: Dictionary;
   help: React.ReactNode;
 }) {
@@ -219,7 +221,7 @@ export function Register({
         closeLabel={dict.common.close}
         dismissable={false}
       >
-        <CheckoutForm cart={cart} customers={customers} dict={dict} />
+        <CheckoutForm cart={cart} customers={customers} couriers={couriers} dict={dict} />
       </Sheet>
     </div>
   );

@@ -6,7 +6,11 @@ export type DailyBar = { label: string; value: number };
 // hover and, via tabIndex, on tap.
 export function DailyBars({ data, unit }: { data: DailyBar[]; unit: string }) {
   const max = Math.max(...data.map((day) => day.value));
-  const edgeLabels = [data[0], data[Math.floor((data.length - 1) / 2)], data[data.length - 1]];
+  // First, middle and last labels; a short series just shows them all.
+  const edgeLabels =
+    data.length <= 3
+      ? data
+      : [data[0], data[Math.floor((data.length - 1) / 2)], data[data.length - 1]];
 
   return (
     <div className="pt-1">

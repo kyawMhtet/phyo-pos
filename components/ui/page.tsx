@@ -101,11 +101,14 @@ export function Stat({
   label,
   value,
   unit,
+  note,
   className = "",
 }: {
   label: string;
   value: string;
   unit?: string;
+  /** A line under the number, such as a change against last month. */
+  note?: React.ReactNode;
   className?: string;
 }) {
   return (
@@ -115,33 +118,10 @@ export function Stat({
         {value}
         {unit && <span className="ml-1 text-sm font-medium text-muted">{unit}</span>}
       </p>
+      {note && <div className="mt-1">{note}</div>}
     </div>
   );
 }
 
-export function FilterTabs({
-  tabs,
-}: {
-  tabs: { href: string; label: string; active: boolean; count?: number }[];
-}) {
-  return (
-    <div className="scroll-none -mx-4 flex gap-2 overflow-x-auto px-4 lg:mx-0 lg:px-0">
-      {tabs.map((tab) => (
-        <Link
-          key={tab.href}
-          href={tab.href}
-          className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap transition-colors ${
-            tab.active
-              ? "border-ink bg-ink text-ink-foreground dark:border-accent dark:bg-accent dark:text-accent-foreground"
-              : "border-border bg-surface text-muted hover:text-foreground"
-          }`}
-        >
-          {tab.label}
-          {tab.count !== undefined && tab.count > 0 && (
-            <span className="money text-xs opacity-75">{tab.count}</span>
-          )}
-        </Link>
-      ))}
-    </div>
-  );
-}
+// Client-side so the chosen tab scrolls into view on narrow screens.
+export { FilterTabs } from "./filter-tabs";
