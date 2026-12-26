@@ -26,10 +26,23 @@ export function Voucher({
 
   return (
     <div className="voucher hidden text-sm print:block">
-      <header className="flex items-end justify-between gap-6">
+      <header className="flex items-end gap-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo-full.png" alt={dict.common.appName} className="h-[3.75rem] w-auto" />
-        <div className="text-right">
+        {/* The shop's own contact details sit beside the logo, like a letterhead. */}
+        <div className="min-w-0 flex-1 space-y-0.5 border-l border-(--v-accent)/40 pl-4 text-xs text-(--v-muted)">
+          <p className="flex items-start gap-1.5">
+            <PinIcon className="mt-px h-3.5 w-3.5 shrink-0 text-(--v-accent)" />
+            {SHOP.address}
+          </p>
+          {SHOP.phones.map((phone) => (
+            <p key={phone} className="money flex items-center gap-1.5">
+              <PhoneIcon className="h-3.5 w-3.5 shrink-0 text-(--v-accent)" />
+              {groupPhone(phone)}
+            </p>
+          ))}
+        </div>
+        <div className="shrink-0 text-right">
           <p className="eyebrow">{dict.orders.voucher}</p>
           <p className="money font-display text-[1.9rem] leading-tight font-bold">
             <span className="text-(--v-accent)">#</span>
@@ -39,16 +52,6 @@ export function Voucher({
         </div>
       </header>
       <div className="double-rule mt-3" />
-      <div className="mt-1.5 flex flex-wrap justify-between gap-x-4 text-xs text-(--v-muted)">
-        <span className="inline-flex items-center gap-1.5">
-          <PinIcon className="h-3.5 w-3.5 shrink-0 text-(--v-accent)" />
-          {SHOP.address}
-        </span>
-        <span className="money inline-flex items-center gap-1.5">
-          <PhoneIcon className="h-3.5 w-3.5 shrink-0 text-(--v-accent)" />
-          {groupPhone(SHOP.phone)}
-        </span>
-      </div>
 
       <section className="mt-5 flex items-start justify-between gap-6">
         <div className="min-w-0 space-y-0.5">
