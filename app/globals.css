@@ -115,6 +115,10 @@ html:lang(my) {
   color: var(--v-ink);
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
+  /* The page margin (see @page). "clone" repeats it on every page of a long voucher. */
+  padding: 9mm 10mm;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .voucher .eyebrow {
@@ -299,9 +303,11 @@ dialog.sheet::backdrop {
   }
 }
 
+/* No page margin leaves the browser nowhere to print its own header and footer (the
+   page address, date and page numbers). The voucher's padding makes the margin instead. */
 @page {
   size: A5;
-  margin: 9mm 10mm;
+  margin: 0;
 }
 
 @media print {
